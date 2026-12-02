@@ -131,16 +131,35 @@ public final class Permissions {
 
     // MARK: - the core's askers
 
+    /// iOS ENDS THE PROCESS of an app that asks for the camera or the microphone with no usage string
+    /// in its Info.plist. A shell has the string only when a plugin brings it (or app.json's
+    /// `ios.infoPlist` gives it), while an app may ask through `permissions.request` with neither — a
+    /// bundle that arrived over the air after the shell was built, too. Without the string the kind
+    /// is denied, never asked: the feature is not in this app.
     private static func capture(_ media: AVMediaType) -> PermissionAsker {
-        PermissionAsker(
+        let key = media == .video ? "NSCameraUsageDescription" : "NSMicrophoneUsageDescription"
+        var said = false   // the reason, once: `request` reads the state through `query` and stops there
+        let declared: () -> Bool = {
+            if (Bundle.main.object(forInfoDictionaryKey: key) as? String)?.isEmpty == false { return true }
+            if !said {
+                said = true
+                print("[permissions] \(key) is not in the app's Info.plist — denied without asking: install a plugin that brings it, or give the text in app.json ios.infoPlist")
+            }
+            return false
+        }
+        return PermissionAsker(
             query: {
+                guard declared() else { return .denied }
                 switch AVCaptureDevice.authorizationStatus(for: media) {
                 case .authorized: return .granted
                 case .notDetermined: return .prompt
                 default: return .denied
                 }
             },
-            request: { then in AVCaptureDevice.requestAccess(for: media) { then($0 ? .granted : .denied) } }
+            request: { then in
+                guard declared() else { return then(.denied) }
+                AVCaptureDevice.requestAccess(for: media) { then($0 ? .granted : .denied) }
+            }
         )
     }
 
